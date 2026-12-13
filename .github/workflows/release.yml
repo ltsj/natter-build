@@ -104,7 +104,7 @@ jobs:
       - name: Fetch and verify the detected commit
         env:
           SOURCE_REPO: ${{ secrets.SOURCE_REPO }}
-          SOURCE_REF: main
+          SOURCE_REF: ${{ needs.prepare.outputs.commit }}
           SOURCE_SHA: ${{ needs.prepare.outputs.commit }}
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
         run: bash ci/fetch.sh
@@ -215,7 +215,7 @@ jobs:
       - name: Fetch and verify the detected commit
         env:
           SOURCE_REPO: ${{ secrets.SOURCE_REPO }}
-          SOURCE_REF: main
+          SOURCE_REF: ${{ needs.prepare.outputs.commit }}
           SOURCE_SHA: ${{ needs.prepare.outputs.commit }}
           SOURCE_DEPLOY_KEY: ${{ secrets.SOURCE_DEPLOY_KEY }}
         run: bash ci/fetch.sh
