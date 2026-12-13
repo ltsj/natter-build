@@ -413,7 +413,7 @@ jobs:
             curl -fsS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMediaGroup" \
               -H 'Content-Type: application/json' --data-binary @payload.json >/dev/null
           }
-          caption=$(printf '<b>%s</b>\nCommit: %s\nFiles: 2 tar.gz, 1 ZIP, 1 APK\n\n<b>%s</b>\n提交记录：%s\n文件：2 个 tar.gz、1 个 ZIP、1 个 APK' \
+          caption=$(printf '<b>%s</b>\nCommit: %s\nFiles: 2 tar.gz, 1 ZIP, 1 APK\n\n<b>%s</b>\n提交记录：%s\n文件：2 个 tar.gz、1 个 ZIP、1 个 APK\n#Natter' \
             "Natter $VERSION (g$SHORT) · Release" "${COMMIT:0:7}" \
             "Natter $VERSION (g$SHORT) · 正式版" "${COMMIT:0:7}")
           files=(dist/natter-v*.tar.gz dist/natter-v*.zip dist/natter-v*.apk)
