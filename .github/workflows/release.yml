@@ -1,9 +1,7 @@
 name: Release Natter
-# Trove-style automatic release: watch the private main version; when it is
-# newer than the latest public release, build all three platforms from that
-# exact commit, sign the Android APK with the pinned release certificate,
-# and publish a versioned GitHub Release. The manual sealed-candidate audit
-# workflow (build.yml) stays available and unchanged.
+# Trove-style private build: watch the private main version, build all platforms
+# from that exact commit, verify the Android APK, and send final files only to
+# Telegram. No public Release, tag, or checksum file is published.
 
 on:
   # 私有仓 ltsj/Natter 的 push 经统一 Worker 触发，传入准确 commit SHA。
@@ -32,7 +30,6 @@ jobs:
       code: ${{ steps.version.outputs.code }}
       commit: ${{ steps.version.outputs.commit }}
       short: ${{ steps.version.outputs.short }}
-      tag: ${{ steps.version.outputs.tag }}
     steps:
       - name: Fetch private main and detect a new version
         id: version
@@ -79,22 +76,14 @@ jobs:
           code=$(awk -F. '{print $1*10000 + $2*100 + $3}' <<< "$declared")
           (( code > 0 && code <= 2099999999 ))
           short=${commit:0:7}
-          tag="v$declared-g$short"
-          # 同一 commit 只发一次，重放不会撞 tag。
-          if git ls-remote --exit-code --tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag" >/dev/null 2>&1; then
-            echo "Release for $commit already exists ($tag); nothing to build."
-            echo 'ready=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           {
             echo 'ready=true'
             echo "version=$declared"
             echo "code=$code"
             echo "commit=$commit"
             echo "short=$short"
-            echo "tag=$tag"
           } >> "$GITHUB_OUTPUT"
-          echo "Detected $declared at $commit ($tag)"
+          echo "Detected $declared at $commit"
 
   web:
     needs: prepare
@@ -318,13 +307,12 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  publish:
+  deliver:
     needs: [prepare, build]
     if: needs.prepare.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     environment: release
-    permissions:
-      contents: write
+    permissions: {}
     timeout-minutes: 20
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -385,41 +373,49 @@ jobs:
           mv incoming/*/natter-linux-x86_64.tar.gz "dist/natter-v$VERSION-g$SHORT-linux-x86_64.tar.gz"
           mv incoming/*/natter-linux-aarch64.tar.gz "dist/natter-v$VERSION-g$SHORT-linux-aarch64.tar.gz"
           mv incoming/*/natter-windows-x86_64-gpui.zip "dist/natter-v$VERSION-g$SHORT-windows-x86_64-gpui.zip"
-          (cd dist && sha256sum ./*.tar.gz ./*.zip ./*.apk | sed 's/  \.\//  /' > SHA256SUMS)
-      - name: Publish versioned release
+      - name: Send files to Telegram
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.prepare.outputs.tag }}
+          BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           VERSION: ${{ needs.prepare.outputs.version }}
           SHORT: ${{ needs.prepare.outputs.short }}
-          SOURCE_COMMIT: ${{ needs.prepare.outputs.commit }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; refusing to overwrite it." >&2
-            exit 1
-          fi
-          if git ls-remote --exit-code "https://github.com/$GH_REPO.git" "refs/tags/$TAG"; then
-            echo "Public tag $TAG already exists; refusing to reuse it." >&2
-            exit 1
-          else
-            status=$?
-            test "$status" -eq 2
-          fi
-          cat > release-notes.md <<EOF
-          Natter $VERSION
-
-          - Linux x86-64 / arm64 server bundle (server + Web client + deploy scripts)
-          - Windows x64 portable ZIP (GPUI native client)
-          - Android arm64 APK, signed with the pinned Natter release certificate
-
-          Windows binaries are not Authenticode-signed. The Android signing key changed in this
-          release, so APKs up to v0.1.9 cannot be updated in place: uninstall the old app first.
-          Windows GPUI builds are portable ZIPs; replace the extracted folder to upgrade.
-
-          Source commit: \`$SOURCE_COMMIT\`
-          Release tag: \`$TAG\`
-          EOF
-          gh release create "$TAG" dist/* \
-            --target "$GITHUB_SHA" --title "Natter $VERSION (g$SHORT)" --notes-file release-notes.md --latest
+          : "${BOT_TOKEN:?Missing TELEGRAM_BOT_TOKEN}" "${CHAT_ID:?Missing TELEGRAM_CHAT_ID}"
+          send_merged() {
+            local caption="$1"
+            shift
+            local files=("$@")
+            local file_ids=() message_ids=()
+            local response file_id message_id file
+            for file in "${files[@]}"; do
+              response=$(curl -sS --max-time 180 -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument" \
+                -F "chat_id=$CHAT_ID" -F "document=@$file")
+              file_id=$(jq -r '.result.document.file_id' <<< "$response")
+              message_id=$(jq -r '.result.message_id' <<< "$response")
+              test -n "$file_id" && test -n "$message_id"
+              file_ids+=("$file_id")
+              message_ids+=("$message_id")
+            done
+            for message_id in "${message_ids[@]}"; do
+              jq -n --arg chat_id "$CHAT_ID" --argjson message_id "$message_id" \
+                '{chat_id:$chat_id,message_id:$message_id}' > delete.json
+              curl -fsS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/deleteMessage" \
+                -H 'Content-Type: application/json' --data-binary @delete.json >/dev/null
+            done
+            local ids_json media
+            ids_json=$(printf '%s\n' "${file_ids[@]}" | jq -R . | jq -s .)
+            media=$(jq -nc --argjson ids "$ids_json" --arg caption "$caption" \
+              '[$ids[] | {type:"document",media:.}] | .[-1].caption=$caption | .[-1].parse_mode="HTML"')
+            jq -n --arg chat_id "$CHAT_ID" --argjson media "$media" \
+              '{chat_id:$chat_id,media:$media}' > payload.json
+            curl -fsS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMediaGroup" \
+              -H 'Content-Type: application/json' --data-binary @payload.json >/dev/null
+          }
+          caption=$(printf '<b>%s</b>\nCommit: %s\nFiles: 2 tar.gz, 1 ZIP, 1 APK\n\n<b>%s</b>\n提交记录：%s\n文件：2 个 tar.gz、1 个 ZIP、1 个 APK' \
+            "Natter $VERSION (g$SHORT) · Release" "${COMMIT:0:7}" \
+            "Natter $VERSION (g$SHORT) · 正式版" "${COMMIT:0:7}")
+          files=(dist/natter-v*.tar.gz dist/natter-v*.zip dist/natter-v*.apk)
+          test "${#files[@]}" -eq 4
+          send_merged "$caption" "${files[@]}"
