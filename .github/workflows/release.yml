@@ -390,7 +390,7 @@ jobs:
             local file_ids=() message_ids=()
             local response file_id message_id file
             for file in "${files[@]}"; do
-              response=$(curl -sS --max-time 180 -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument" \
+              response=$(curl -sS --max-time 180 --retry 3 --retry-delay 2 --retry-all-errors -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument" \
                 -F "chat_id=$CHAT_ID" -F "document=@$file")
               file_id=$(jq -r '.result.document.file_id' <<< "$response")
               message_id=$(jq -r '.result.message_id' <<< "$response")
@@ -401,7 +401,7 @@ jobs:
             for message_id in "${message_ids[@]}"; do
               jq -n --arg chat_id "$CHAT_ID" --argjson message_id "$message_id" \
                 '{chat_id:$chat_id,message_id:$message_id}' > delete.json
-              curl -fsS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/deleteMessage" \
+              curl -fsS --retry 3 --retry-delay 2 --retry-all-errors -X POST "https://api.telegram.org/bot${BOT_TOKEN}/deleteMessage" \
                 -H 'Content-Type: application/json' --data-binary @delete.json >/dev/null
             done
             local ids_json media
@@ -410,7 +410,7 @@ jobs:
               '[$ids[] | {type:"document",media:.}] | .[-1].caption=$caption | .[-1].parse_mode="HTML"')
             jq -n --arg chat_id "$CHAT_ID" --argjson media "$media" \
               '{chat_id:$chat_id,media:$media}' > payload.json
-            curl -fsS -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMediaGroup" \
+            curl -fsS --retry 3 --retry-delay 2 --retry-all-errors -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMediaGroup" \
               -H 'Content-Type: application/json' --data-binary @payload.json >/dev/null
           }
           caption=$(printf '<b>%s</b>\nCommit: %s\nFiles: 2 tar.gz, 1 ZIP, 1 APK\n\n<b>%s</b>\n提交记录：%s\n文件：2 个 tar.gz、1 个 ZIP、1 个 APK\n#Natter' \
