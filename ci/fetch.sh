@@ -31,8 +31,13 @@ mkdir "$RUNNER_TEMP/natter-src"
 cd "$RUNNER_TEMP/natter-src"
 git init -q .
 stage=fetch
+if [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+  ref="$SOURCE_REF"
+else
+  ref="refs/heads/$SOURCE_REF"
+fi
 for attempt in 1 2 3; do
-  if git -c core.hooksPath=/dev/null fetch --depth=1 --no-tags "git@github.com:${SOURCE_REPO}.git" "refs/heads/${SOURCE_REF}"; then break; fi
+  if git -c core.hooksPath=/dev/null fetch --depth=1 --no-tags "git@github.com:${SOURCE_REPO}.git" "$ref"; then break; fi
   if (( attempt == 3 )); then exit 1; fi
   sleep "$attempt"
 done
